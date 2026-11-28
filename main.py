@@ -56,7 +56,8 @@ def main(argv=None) -> int:
         except (ImportError, RuntimeError) as exc:
             print(f"Cannot open Wordlist Studio: {exc}", file=sys.stderr)
             return 1
-    if args.command in ("wordlist", "inspect-headers", "identify-hash"):
+    from orion.tools.workbench import BY_COMMAND
+    if args.command == "wordlist" or args.command in BY_COMMAND:
         try:
             return run_offline(args)
         except (OSError, UnicodeError, ValueError) as exc:

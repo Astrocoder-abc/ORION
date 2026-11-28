@@ -1,5 +1,6 @@
-"""Native Tkinter command centre. Every panel shows live data from the core;
-the window never runs security work itself, it only calls Application."""
+"""Native Tkinter command centre and explicitly user-invoked offline workbench.
+Assessment actions go through Application; the workbench analyzes supplied data locally.
+"""
 from __future__ import annotations
 
 import time
@@ -106,6 +107,7 @@ class OrionWindow(tk.Tk):
         self._build_assessment()
         self._build_findings()
         self._build_tools()
+        self._build_workbench()
         self._build_reports()
 
         self.side = tk.Frame(self.body, bg=PANEL, width=260, highlightbackground=EDGE, highlightthickness=1)
@@ -169,11 +171,26 @@ class OrionWindow(tk.Tk):
     def _build_findings(self) -> None:
         f = tk.Frame(self.tabs, bg=BG)
         self.tabs.add(f, text="Findings")
+        filters = tk.Frame(f, bg=BG)
+        filters.pack(fill="x", pady=(8, 0))
+        tk.Label(filters, text="FILTER", fg=DIM, bg=BG, font=self._mono).pack(side="left", padx=(0, 6))
+        self.find_query = tk.StringVar()
+        search = tk.Entry(filters, textvariable=self.find_query, bg=PANEL, fg=FG, insertbackground=CYAN,
+                          relief="flat", font=self._mono, width=18)
+        search.pack(side="left", fill="x", expand=True, ipady=5, padx=(0, 6))
+        self.find_severity = tk.StringVar(value="All severities")
+        severity = ttk.Combobox(filters, textvariable=self.find_severity, state="readonly", width=15,
+                                values=("All severities", *SEVERITY_ORDER))
+        severity.pack(side="left", padx=(0, 6))
+        self.find_count = tk.StringVar(value="0 findings")
+        tk.Label(filters, textvariable=self.find_count, fg=DIM, bg=BG, font=self._mono).pack(side="left")
         self.find_tree = self._tree(f, [("id", "ID"), ("sev", "Severity"), ("conf", "Confidence"),
                                         ("status", "Validation"), ("asset", "Asset"), ("title", "Title")],
                                     [70, 80, 90, 130, 240, 360], 10)
         self.find_tree.pack(fill="x", pady=(8, 4))
         self.find_tree.bind("<<TreeviewSelect>>", self._on_finding)
+        self.find_query.trace_add("write", lambda *_: self._refresh_findings())
+        severity.bind("<<ComboboxSelected>>", lambda _e: self._refresh_findings())
         self.detail = self._text(f)
         self.detail.pack(fill="both", expand=True)
 
@@ -187,8 +204,8 @@ class OrionWindow(tk.Tk):
         ttk.Button(bar, text="Improvement plan", command=lambda: self.app.submit_command("improvement plan", "ui")).pack(side="left")
         offline = tk.Frame(f, bg=BG)
         offline.pack(fill="x", pady=(0, 4))
-        ttk.Button(offline, text="Review saved headers", command=lambda: self._offline_tool("headers")).pack(side="left", padx=(0, 6))
-        ttk.Button(offline, text="Identify saved hash", command=lambda: self._offline_tool("hash")).pack(side="left")
+        ttk.Button(offline, text="Open offline workbench →", command=lambda: self.tabs.select(self.workbench_tab)).pack(side="left")
+        tk.Label(offline, text="  Local analysis · no network", fg=DIM, bg=BG, font=self._mono).pack(side="left")
         self.tool_tree = self._tree(f, [("name", "Tool"), ("state", "State"), ("adapter", "Adapter"),
                                         ("license", "License"), ("note", "Notes")], [110, 230, 70, 190, 360], 12)
         self.tool_tree.pack(fill="both", expand=True)
@@ -200,17 +217,102 @@ class OrionWindow(tk.Tk):
         except OSError as exc:
             messagebox.showerror("Wordlist Studio", str(exc), parent=self)
 
-    def _offline_tool(self, kind: str) -> None:
+    def _build_workbench(self) -> None:
+        from ..tools.workbench import TOOLS
+        f = tk.Frame(self.tabs, bg=BG)
+        self.workbench_tab = f
+        self.tabs.add(f, text="Workbench")
+        heading = tk.Frame(f, bg=BG)
+        heading.pack(fill="x", pady=(10, 4))
+        tk.Label(heading, text="OFFLINE WORKBENCH", fg=CYAN, bg=BG,
+                 font=(self._mono.actual("family"), 13, "bold")).pack(side="left")
+        tk.Label(heading, text="  /  LOCAL ONLY", fg=TEAL, bg=BG, font=self._mono).pack(side="left")
+        tk.Label(f, text="Review supplied data without connecting to a target. Results are advisory, not assessment findings.",
+                 fg=DIM, bg=BG, font=self._mono, anchor="w", justify="left", wraplength=800).pack(fill="x", pady=(0, 8))
+        toolbar = tk.Frame(f, bg=BG)
+        toolbar.pack(fill="x", pady=(0, 4))
+        self.workbench_tool = tk.StringVar(value=TOOLS[0].name)
+        picker = ttk.Combobox(toolbar, textvariable=self.workbench_tool, values=[tool.name for tool in TOOLS],
+                              state="readonly", width=18)
+        picker.pack(side="left", padx=(0, 6))
+        picker.bind("<<ComboboxSelected>>", self._workbench_select)
+        ttk.Button(toolbar, text="Open file…", command=self._workbench_load).pack(side="left", padx=(0, 6))
+        ttk.Button(toolbar, text="Analyze", command=self._workbench_analyze).pack(side="left", padx=(0, 6))
+        ttk.Button(toolbar, text="Clear", command=self._workbench_clear).pack(side="left")
+        self.workbench_hint = tk.StringVar()
+        tk.Label(f, textvariable=self.workbench_hint, fg=TEAL, bg=BG, font=self._mono,
+                 anchor="w", justify="left", wraplength=800).pack(fill="x", pady=(0, 6))
+        panes = tk.PanedWindow(f, orient="vertical", bg=EDGE, sashwidth=5, relief="flat", borderwidth=0)
+        panes.pack(fill="both", expand=True)
+        input_panel = tk.Frame(panes, bg=BG)
+        result_panel = tk.Frame(panes, bg=BG)
+        panes.add(input_panel, minsize=90)
+        panes.add(result_panel, minsize=90)
+        tk.Label(input_panel, text="INPUT  /  paste or open a file", fg=DIM, bg=BG, font=self._mono).pack(anchor="w")
+        input_frame = tk.Frame(input_panel, bg=BG)
+        input_frame.pack(fill="both", expand=True, pady=(4, 6))
+        self.workbench_input = tk.Text(input_frame, height=6, bg=PANEL, fg=FG, insertbackground=CYAN,
+                                       relief="flat", font=self._mono, wrap="word", padx=10, pady=8,
+                                       undo=False, highlightthickness=1, highlightbackground=EDGE)
+        input_scroll = ttk.Scrollbar(input_frame, command=self.workbench_input.yview)
+        self.workbench_input.configure(yscrollcommand=input_scroll.set)
+        input_scroll.pack(side="right", fill="y")
+        self.workbench_input.pack(fill="both", expand=True)
+        self.workbench_input.bind("<Control-Return>", self._workbench_analyze)
+        tk.Label(result_panel, text="RESULT  /  read-only", fg=DIM, bg=BG, font=self._mono).pack(anchor="w", pady=(6, 0))
+        result_frame = tk.Frame(result_panel, bg=BG)
+        result_frame.pack(fill="both", expand=True, pady=(4, 0))
+        self.workbench_result = self._text(result_frame, height=6)
+        result_scroll = ttk.Scrollbar(result_frame, command=self.workbench_result.yview)
+        self.workbench_result.configure(yscrollcommand=result_scroll.set)
+        result_scroll.pack(side="right", fill="y")
+        self.workbench_result.pack(fill="both", expand=True)
+        self.workbench_status = tk.StringVar(value="Ready · Ctrl+Enter to analyze · Clear removes the visible input")
+        tk.Label(f, textvariable=self.workbench_status, fg=DIM, bg=BG, font=self._mono,
+                 anchor="w", justify="left", wraplength=800).pack(fill="x", pady=(6, 0))
+        self._workbench_select()
+
+    def _workbench_select(self, _event=None) -> None:
+        from ..tools.workbench import BY_NAME
+        tool = BY_NAME[self.workbench_tool.get()]
+        self.workbench_hint.set(f"{tool.hint}  Limit: {tool.max_bytes:,} bytes.")
+        self._set(self.workbench_result, "")
+        self.workbench_status.set("Tool selected · input retained · Ctrl+Enter to analyze")
+
+    def _workbench_clear(self) -> None:
+        self.workbench_input.delete("1.0", "end")
+        self._set(self.workbench_result, "")
+        self.workbench_status.set("Ready · Ctrl+Enter to analyze · Input is not saved by Orion")
+
+    def _workbench_load(self) -> None:
         from ..offline_cli import read_bounded
-        from ..tools.offline_analysis import analyze_headers, identify_hash
-        path = filedialog.askopenfilename(parent=self, title="Choose a saved " + ("HTTP header block" if kind == "headers" else "hash"))
+        from ..tools.workbench import BY_NAME
+        tool = BY_NAME[self.workbench_tool.get()]
+        path = filedialog.askopenfilename(parent=self, title=f"Open {tool.name} input")
         if not path:
             return
         try:
-            result = analyze_headers(read_bounded(path, 256 * 1024)) if kind == "headers" else identify_hash(read_bounded(path, 4096))
-            messagebox.showinfo("Offline review", result, parent=self)
+            text = read_bounded(path, tool.max_bytes)
         except (OSError, UnicodeError, ValueError) as exc:
-            messagebox.showerror("Offline review", str(exc), parent=self)
+            messagebox.showerror("Cannot open input", str(exc), parent=self)
+            return
+        self.workbench_input.delete("1.0", "end")
+        self.workbench_input.insert("1.0", text)
+        self._set(self.workbench_result, "")
+        self.workbench_status.set("File loaded locally. Select Analyze to review it.")
+
+    def _workbench_analyze(self, _event=None) -> str:
+        from ..tools.workbench import BY_NAME, analyze
+        tool = BY_NAME[self.workbench_tool.get()]
+        try:
+            result = analyze(tool, self.workbench_input.get("1.0", "end-1c"))
+        except (ValueError, UnicodeError) as exc:
+            self._set(self.workbench_result, f"Cannot analyze input: {exc}")
+            self.workbench_status.set("Check the input and try again. Nothing was sent over the network.")
+        else:
+            self._set(self.workbench_result, result)
+            self.workbench_status.set("Analysis complete · advisory only · input remains visible until cleared")
+        return "break"
 
     def _build_reports(self) -> None:
         f = tk.Frame(self.tabs, bg=BG)
@@ -379,8 +481,21 @@ class OrionWindow(tk.Tk):
     def _refresh_findings(self) -> None:
         a = self.app.assessments.current
         fs = sorted(self.app.store.findings(a.id), key=lambda f: (SEVERITY_ORDER.index(f.severity), f.id)) if a else []
+        total = len(fs)
+        query = self.find_query.get().strip().casefold()
+        severity = self.find_severity.get()
+        fs = [f for f in fs if (severity == "All severities" or f.severity == severity)
+              and (not query or query in " ".join((f.id, f.title, f.asset, f.status)).casefold())]
+        self.find_count.set(f"{len(fs)}/{total}")
+        selected = str(self._selected(self.find_tree))
         self._fill(self.find_tree, [((f.id, f.severity, f.confidence, f.status.replace("_", " "), f.asset, f.title), (f.severity,))
                                     for f in fs])
+        for item in self.find_tree.get_children():
+            if str(self.find_tree.item(item)["values"][0]) == selected:
+                self.find_tree.selection_set(item)
+                break
+        else:
+            self._set(self.detail, "")
         self._refresh_assessment()
 
     def _refresh_tools(self) -> None:

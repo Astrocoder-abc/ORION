@@ -3,7 +3,7 @@ import os
 import stat
 
 from .wordlist import WordlistOptions, write_wordlist
-from .tools.offline_analysis import analyze_headers, identify_hash
+from .tools.workbench import TOOLS, BY_COMMAND, analyze
 
 
 def configure(sub):
@@ -18,10 +18,9 @@ def configure(sub):
     gen.add_argument('--max-words', type=int, default=100000)
     sub.add_parser('wordlist-gui', help='open Wordlist Studio')
     sub.add_parser('voice-check', help='check offline speech input dependencies and model')
-    headers = sub.add_parser('inspect-headers', help='review a saved HTTP response header block (offline)')
-    headers.add_argument('file', help='saved UTF-8 headers, not a URL')
-    hashes = sub.add_parser('identify-hash', help='identify possible formats of a saved hash (offline)')
-    hashes.add_argument('file', help='UTF-8 file containing one hash')
+    for tool in TOOLS:
+        parser = sub.add_parser(tool.command, help=f'{tool.name}: local-only analysis')
+        parser.add_argument('file', help=f'UTF-8 input file (maximum {tool.max_bytes:,} bytes)')
 
 
 def read_bounded(path, limit):
@@ -55,8 +54,7 @@ def run(args):
         options = WordlistOptions(not args.no_case, args.leet, tuple(args.suffix), years, args.max_words)
         count = write_wordlist(args.output, seeds, options)
         print(f'Wrote {count:,} candidates to {args.output}')
-    elif args.command == 'inspect-headers':
-        print(analyze_headers(read_bounded(args.file, 256 * 1024)))
-    elif args.command == 'identify-hash':
-        print(identify_hash(read_bounded(args.file, 4096)))
+    elif args.command in BY_COMMAND:
+        tool = BY_COMMAND[args.command]
+        print(analyze(tool, read_bounded(args.file, tool.max_bytes)))
     return 0
