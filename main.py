@@ -28,7 +28,11 @@ def run_gui() -> int:
         return 1
     from orion.ui.app import run
 
-    return run()
+    try:
+        return run()
+    except tkinter.TclError as exc:
+        print(f"Cannot open the desktop app: {exc}", file=sys.stderr)
+        return 1
 
 
 def main(argv=None) -> int:
@@ -36,9 +40,29 @@ def main(argv=None) -> int:
     parser.add_argument("--version", action="version", version=f"Orion {__version__}")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("status", help="print component health and exit")
+    from orion.offline_cli import configure, run as run_offline
+    configure(sub)
     args = parser.parse_args(argv)
     if args.command == "status":
         return run_status()
+    if args.command == "voice-check":
+        from orion.wordlist_voice import voice_status
+        print(voice_status())
+        return 0
+    if args.command == "wordlist-gui":
+        try:
+            from orion.wordlist_ui import run
+            return run()
+        except (ImportError, RuntimeError) as exc:
+            print(f"Cannot open Wordlist Studio: {exc}", file=sys.stderr)
+            return 1
+    from orion.tools.workbench import BY_COMMAND
+    if args.command == "wordlist" or args.command in BY_COMMAND:
+        try:
+            return run_offline(args)
+        except (OSError, UnicodeError, ValueError) as exc:
+            print(f"Cannot process input: {exc}", file=sys.stderr)
+            return 1
     return run_gui()
 
 

@@ -1,7 +1,7 @@
 [project]
 name = "orion"
-version = "0.1.0"
-description = "Authorized security assessment platform with offline voice"
+version = "0.2.0"
+description = "Authorized security assessments with offline voice and wordlist generation"
 requires-python = ">=3.9"
 dependencies = []
 

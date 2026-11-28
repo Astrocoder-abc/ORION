@@ -102,6 +102,14 @@ def register_builtin(proc: CommandProcessor, app) -> None:
         lines = [f"  {c.phrases[0] + (' <…>' if c.takes_args else ''):<26} {c.description}" for c in proc.commands]
         return CommandResult(True, "Available commands:\n" + "\n".join(lines), "Showing the available commands.")
 
+    def improvement(args, source) -> CommandResult:
+        from .assessment.improvement import improvement_plan
+        a = app.assessments.current
+        findings = app.store.findings(a.id) if a else []
+        checks = app.store.checks(a.id) if a else []
+        return CommandResult(True, improvement_plan(a, findings, checks),
+                             "Showing an advisory improvement plan. No actions were run.")
+
     def status_cmd(args, source) -> CommandResult:
         return CommandResult(True, app.status_report(), app.status_speech())
 
@@ -142,7 +150,8 @@ def register_builtin(proc: CommandProcessor, app) -> None:
         def h(args, source) -> CommandResult:
             app.config.wake_word = on
             app.config.save()
-            return CommandResult(True, f"Wake word {'on: speech without \"Orion\" is ignored' if on else 'off'}.")
+            detail = 'on: speech without "Orion" is ignored' if on else "off"
+            return CommandResult(True, f"Wake word {detail}.")
         return h
 
     def minimal(args, source) -> CommandResult:
@@ -163,6 +172,8 @@ def register_builtin(proc: CommandProcessor, app) -> None:
 
     r = proc.register
     r("help", ("help", "what can you do", "list commands", "show commands"), "list commands", help_cmd)
+    r("improvement plan", ("improvement plan", "practice plan", "self improvement"),
+      "review suggestions and practice steps; runs nothing", improvement)
     r("status", ("status", "system status", "report system status", "report status", "assessment status"),
       "component health, assessment state", status_cmd)
     r("time", ("time", "what time is it", "current time"), "current date and time", time_cmd)

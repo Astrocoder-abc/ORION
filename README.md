@@ -32,9 +32,65 @@ actions until `resume operations`.
 - `wake word on` makes Orion ignore speech that doesn't contain "Orion".
 - Recognition: Vosk, offline. Whisper.cpp is not integrated yet.
 
+## Wordlists and local analysis
+
+Open **Wordlist Studio** from the Tools tab, or run `python main.py wordlist-gui`.
+Enter one seed per line, choose case/leet variants, suffixes and an optional year range,
+then preview and save a UTF-8, one-candidate-per-line file for John the Ripper. Wordlist
+voice input is optional Vosk recognition: select an unzipped model folder and review the
+transcription before saving. It does not execute speech as commands. Avoid listening in
+both the main app and Wordlist Studio at once. Check dependencies with `python main.py voice-check`.
+
+    python main.py wordlist --seed example --leet --suffix 123 --years 2020:2025 -o words.txt
+    john --wordlist=words.txt hashes.txt
+
+`--seed` and `--suffix` can be repeated; `--seed-file` reads UTF-8 seeds, one per line.
+`--no-case` disables case variants; `--max-words` caps output (default 100,000, maximum
+1,000,000). The generator deduplicates, writes atomically, and replaces an existing output
+file (the GUI asks before replacing). Suffixes and years are appended separately, not combined.
+
+### Offline workbench
+
+Open **Workbench** for a resizable input/results workspace. Select a tool, paste input or
+open a UTF-8 file, and press **Analyze** (or Ctrl+Enter). Search and severity filters are
+also available in the Findings tab. The workbench does not log or save its input; it stays
+visible in the window until replaced, cleared, or closed. Selecting another tool retains the input and
+clears the previous result. These utilities operate on explicitly supplied data, outside the
+assessment scope/approval workflow; they do not produce assessment findings or contact a host.
+
+The same tools are available in the CLI; each takes a file, not the sensitive value itself:
+
+    python main.py inspect-headers response-headers.txt
+    python main.py identify-hash single-hash.txt
+    python main.py inspect-jwt token.txt
+    python main.py inspect-url url.txt
+    python main.py inspect-cidr network.txt
+
+- **HTTP headers**: checks a single saved response header block and cookie flags (256 KiB maximum).
+- **Hash format**: suggests possible formats, not proof of an algorithm (4 KiB maximum).
+- **JWT metadata**: reviews algorithm and date-claim presence/timing (16 KiB maximum). It does
+  **not** verify signatures, issuers, audiences, or token validity; never trust its decoded data.
+- **URL structure**: flags items such as HTTP, embedded credentials, and query data without
+  DNS lookups or connections (8 KiB maximum).
+- **CIDR summary**: calculates IPv4/IPv6 address ranges and totals without enumerating or
+  scanning hosts (128 bytes maximum). Totals include potentially unusable addresses.
+
+Results are heuristics, not confirmed vulnerabilities. Header, cookie, JWT, hash and URL values
+are not echoed in the result; CIDR results include the network and address range. Files and pasted
+inputs may contain secrets, so use only data you are authorized to inspect and handle them
+appropriately. Generated wordlists may be sensitive too.
+
+## Improvement and practice plan
+
+Type or say `improvement plan` (or click it in Tools) for a read-only plan based on the
+current assessment's recorded checks and finding states. It suggests triage, validation,
+retesting and local-lab practice as applicable. The plan is deterministic: it does not train
+an AI, change Orion's code, contact targets, or execute its own recommendations. Review and
+approve all assessment work through the normal scope and authorization workflow.
+
 ## Safety model (enforced in the backend, not the UI)
 
-- One authorization engine (`orion/security/authorization.py`) decides every action from any source (typed, voice, UI, AI).
+- One authorization engine (`orion/security/authorization.py`) decides every assessment action from any source (typed, voice, UI, AI). Offline workbench utilities are separate, explicitly user-invoked operations.
 - Unknown actions are refused: there is no "run this command" action and no shell.
 - Out-of-scope or excluded targets are refused; exclusions win; hostnames are never resolved; scope changes revoke authorization.
 - Active actions need approval, which only a human source can grant. Authorization itself cannot be given by voice.
@@ -65,6 +121,6 @@ Data lives in `%APPDATA%\orion` / `~/.config/orion` (database, evidence, reports
 
 ## Not built yet
 
-Remote agents, cloud/AD/web/API domains, password auditing and exploit validation, Whisper.cpp, wake-word
+Remote agents, cloud/AD/web/API domains, automated password cracking and exploit validation, Whisper.cpp, wake-word
 model, offline installer bundles. Nmap and the Windows/microphone paths are untested in the build environment.
 Voice-spoken paths are impractical, so give targets by typing; spoken `audit` uses the single path in scope.
