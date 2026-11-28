@@ -5,7 +5,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from orion.voice import VoiceListener, find_model, voice_status
+from orion.wordlist_voice import VoiceListener, find_model, voice_status
 from orion.wordlist import WordlistOptions, candidates, validate, write_wordlist
 
 BG = '#0b1120'

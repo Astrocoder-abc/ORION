@@ -1,3 +1,5 @@
-# Optional offline voice input. The wordlist generator itself needs no packages.
+# Optional dependencies for offline voice, speech output and system status.
 vosk>=0.3.45
 sounddevice>=0.4.6
+pyttsx3>=2.90
+psutil>=5.9

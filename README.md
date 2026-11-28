@@ -1,53 +1,109 @@
-# Orion · Wordlist Studio
+# Orion
 
-Orion is a native Python desktop app and command-line tool for creating **John the Ripper-compatible wordlists** for authorized password audits. It writes UTF-8 text with one candidate per line. Generation is local; Orion does not run John or access hashes.
+Native Python desktop app for **authorized** security assessments, with offline voice.
+Run `python main.py`. Everything optional degrades gracefully; nothing needs the internet or an AI model.
 
-> This checkout previously described a larger assessment platform, but its implementation was not present. The functionality documented below is what is actually included.
+## Install
 
-## Get started
+    pip install -r requirements.txt          # vosk, sounddevice, pyttsx3, psutil (all optional)
+    # Linux: sudo apt install python3-tk libportaudio2 espeak-ng
+    # Voice: unzip a Vosk model (e.g. vosk-model-small-en-us-0.15) into models/
+    python main.py              # desktop app
+    python main.py status       # component health, no window
 
-Python 3.9 or later is required. The generator uses only the Python standard library; the desktop app also needs Tkinter (`python3-tk` on Debian/Ubuntu).
+## First assessment (typed; voice works for everything except authorization)
 
-```sh
-python main.py                 # open the desktop app
-python main.py --help          # CLI options
-python main.py status          # basic status and voice setup
-```
+    new assessment audit my project for exposed secrets
+    scope add C:\code\myapp          (or a folder, IP, CIDR, hostname, *.domain)
+    scope exclude C:\code\myapp\vendor
+    confirm authorization            (typed or UI button only; voice is refused)
+    simulate audit                   (preview; nothing touched)   ->  go ahead
+    audit                            (read-only local repository audit)
+    findings / explain finding 1 / generate report / retest
 
-Enter one seed word or phrase per line, select variations, optionally preview, and choose **Generate & save**. Output is not saved until you choose a file. The save dialog confirms before replacing an existing file. Preview shows the first 12 candidates, not the entire list.
+Network discovery (`discover 10.0.0.0/28 ports 22,80`) needs Nmap installed and always asks for your
+approval (`approve` / `deny`). `stop the current task` cancels tasks; `emergency stop` blocks all new
+actions until `resume operations`.
 
-Use the resulting file with John, for example:
+## Voice
 
-```sh
-john --wordlist=orion-words.txt hashes.txt
-```
+- Listen button / Ctrl+L, Esc stops. "Orion, report system status", "show the latest findings", "stop the current task".
+- Replies to typed commands are spoken too (turn off: Speech button / Ctrl+M or `mute`). `stop` interrupts, `repeat that` repeats.
+- `wake word on` makes Orion ignore speech that doesn't contain "Orion".
+- Recognition: Vosk, offline. Whisper.cpp is not integrated yet.
 
-Only use wordlists and password-auditing tools on systems and data you are authorized to assess. Treat wordlists as potentially sensitive; they may contain information you supplied.
+## Wordlists and local analysis
 
-## Command line
+Open **Wordlist Studio** from the Tools tab, or run `python main.py wordlist-gui`.
+Enter one seed per line, choose case/leet variants, suffixes and an optional year range,
+then preview and save a UTF-8, one-candidate-per-line file for John the Ripper. Wordlist
+voice input is optional Vosk recognition: select an unzipped model folder and review the
+transcription before saving. It does not execute speech as commands. Avoid listening in
+both the main app and Wordlist Studio at once. Check dependencies with `python main.py voice-check`.
 
-```sh
-python main.py wordlist --seed Example --seed project --leet \
-  --suffix 1 --suffix '!' --years 2020:2025 --max-words 10000 \
-  --output orion-words.txt
-python main.py wordlist --seed-file seeds.txt --no-case -o words.txt
-```
+    python main.py wordlist --seed example --leet --suffix 123 --years 2020:2025 -o words.txt
+    john --wordlist=words.txt hashes.txt
 
-`--seed` and `--suffix` can be repeated. The optional UTF-8 seed file contains one seed per line; it can be combined with `--seed`. CLI output **replaces** the destination if it already exists. Files are written to a temporary file in the destination directory and replaced only after generation succeeds.
+`--seed` and `--suffix` can be repeated; `--seed-file` reads UTF-8 seeds, one per line.
+`--no-case` disables case variants; `--max-words` caps output (default 100,000, maximum
+1,000,000). The generator deduplicates, writes atomically, and replaces an existing output
+file (the GUI asks before replacing). Suffixes and years are appended separately, not combined.
 
-For each seed, Orion writes the original plus optional lower, upper and capitalized forms. Optional leet variants substitute `a/e/i/o/s/t` with `4/3/1/0/5/7`. Each variant is emitted alone and with each suffix or year appended; suffixes and years are not combined with each other. Candidates are deduplicated and produced in deterministic order. The cap is a hard limit (default 100,000, maximum 1,000,000), so increasing it may yield additional candidates. Inputs are limited to 500 unique seeds, 200 suffixes and a 100-year range. These constraints keep generation bounded; this is not an exhaustive password generator.
+Two offline utilities are also available in the Tools tab and on the command line:
 
-## Offline voice input
+    python main.py inspect-headers response-headers.txt
+    python main.py identify-hash single-hash.txt
 
-Voice is optional. Install `vosk` and `sounddevice` (`pip install vosk sounddevice`), plus PortAudio where required (e.g. `sudo apt install libportaudio2` on Linux). Download and unzip a compatible Vosk speech model separately. Put its model folder inside `models/`, or use **Choose model** in the app to select it. A model folder normally contains `am/` and `conf/` directories. `python main.py voice-check` checks package and model availability; microphone access is checked when you start listening.
+The header reviewer inspects one saved response header block, never contacts a host, and
+reports limited configuration heuristics without printing header or cookie values. The hash
+identifier suggests possible formats without printing the hash; a matching length does not
+prove an algorithm. Neither tool verifies vulnerabilities or cracks passwords. Files are read
+locally (maximum 256 KiB for headers, 4 KiB for a hash); use only data you are authorized to
+inspect. The local utilities operate on files you explicitly select, outside the assessment
+scope/approval workflow; they do not produce assessment findings. Generated wordlists and
+input files may contain sensitive information, so store them appropriately.
 
-Click **Start voice input**, speak, and click **Stop voice input**. Recognized phrases are added as seed lines for review and editing. Speech processing is local, and transcripts never execute commands. Accuracy depends on the model and microphone; the app reports errors if dependencies, the model or the microphone are unavailable.
+## Improvement and practice plan
 
-## Development
+Type or say `improvement plan` (or click it in Tools) for a read-only plan based on the
+current assessment's recorded checks and finding states. It suggests triage, validation,
+retesting and local-lab practice as applicable. The plan is deterministic: it does not train
+an AI, change Orion's code, contact targets, or execute its own recommendations. Review and
+approve all assessment work through the normal scope and authorization workflow.
 
-```sh
-pip install -r requirements-dev.txt
-python -m pytest
-```
+## Safety model (enforced in the backend, not the UI)
 
-The source is in `orion/wordlist.py`, `orion/voice.py`, and `orion/ui.py`. The wordlist generator can also be imported without optional voice packages or a graphical desktop.
+- One authorization engine (`orion/security/authorization.py`) decides every assessment action from any source (typed, voice, UI, AI). Offline file utilities are separate, explicitly user-invoked operations.
+- Unknown actions are refused: there is no "run this command" action and no shell.
+- Out-of-scope or excluded targets are refused; exclusions win; hostnames are never resolved; scope changes revoke authorization.
+- Active actions need approval, which only a human source can grant. Authorization itself cannot be given by voice.
+- Every action is re-checked at execution time. Emergency stop blocks new work and reports which tasks really stopped.
+- Audit trail (`audit.jsonl`), secret redaction in logs/evidence/reports, tool args validated, output and time capped.
+
+## Honest results
+
+Validation states are kept distinct (confirmed / potential / inconclusive / not tested / tested no issue / not reproduced /
+remediated / retested verified). Pattern matches are *potential*. Reports list what was not tested
+(for example known-vulnerable package versions, git history) and mark partial runs as partial.
+
+## Layout
+
+    main.py                    entry point
+    orion/core/                config, logging, events, health, Application
+    orion/security/            scope, authorization, approvals, audit, redaction, emergency stop
+    orion/assessment/          lifecycle, tasks, rules knowledge
+    orion/tools/               registry, subprocess adapter, nmap adapter, repository audit
+    orion/evidence/            models, SQLite store
+    orion/reporting/           Markdown + JSON generator
+    orion/ai/                  optional advisory provider (rules; local OpenAI-compatible server)
+    orion/voice/               microphone + Vosk, pyttsx3, wake word / speech text helpers
+    orion/ui/app.py            Tkinter command centre
+    tests/                     pytest (python -m pytest)
+
+Data lives in `%APPDATA%\orion` / `~/.config/orion` (database, evidence, reports, audit trail, logs).
+
+## Not built yet
+
+Remote agents, cloud/AD/web/API domains, automated password cracking and exploit validation, Whisper.cpp, wake-word
+model, offline installer bundles. Nmap and the Windows/microphone paths are untested in the build environment.
+Voice-spoken paths are impractical, so give targets by typing; spoken `audit` uses the single path in scope.

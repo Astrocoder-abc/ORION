@@ -3,7 +3,7 @@ import queue
 import sys
 import types
 
-from orion.voice import VoiceListener, find_model
+from orion.wordlist_voice import VoiceListener, find_model
 
 
 def test_find_model_requires_model_structure(tmp_path, monkeypatch):
