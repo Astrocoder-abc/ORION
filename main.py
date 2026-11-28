@@ -1,138 +1,58 @@
 #!/usr/bin/env python3
-"""Orion entry point.
-
-    python main.py          open the desktop application
-    python main.py status   print component health and exit
-"""
+"""Orion desktop app and John-compatible wordlist generator."""
 import argparse
 import sys
 
 from orion import __version__
+from orion.wordlist import WordlistOptions, write_wordlist
 
 
-def run_status() -> int:
-    from orion.core.application import Application
-
-    app = Application()
-    app.start()
-    print(app.status_report())
-    app.shutdown()
-    return 0
-
-
-def run_voice_check() -> int:
-    from orion.core.config import Config, default_data_dir
-    from orion.voice.diagnostics import diagnose, format_rows
-
-    print(format_rows(diagnose(Config.load(default_data_dir() / "config.json"))))
-    return 0
-
-
-def run_voice_bench(wav: str, engines) -> int:
-    from orion.core.config import Config, default_data_dir
-    from orion.voice.bench import format_benchmark, run_benchmark
-
-    try:
-        rows = run_benchmark(Config.load(default_data_dir() / "config.json"), wav, engines or None)
-    except (OSError, ValueError) as exc:
-        print(f"Cannot benchmark: {exc}", file=sys.stderr)
-        return 1
-    print(format_benchmark(rows))
-    return 0
-
-
-def run_voice_say(text: str) -> int:
-    import time
-
-    from orion.core.application import Application
-
-    app = Application()
-    app.start()
-    if not app.speaker.available:
-        print("Speech output unavailable: run 'python main.py voice-check'", file=sys.stderr)
-        return 1
-    app.speaker.muted = False
-    app.speaker.say(text)
-    time.sleep(0.3)
-    while app.speaker._queue.qsize() or app.speaker.speaking.is_set():
-        time.sleep(0.1)
-    app.shutdown()
-    return 0
-
-
-def run_voice_listen() -> int:
-    """Headless microphone test: prints what is heard and whether it would be used. Executes nothing."""
-    import threading
-    import time
-
-    from orion.core.application import Application
-    from orion.voice.manager import VoiceManager
-
-    app = Application()
-    app.start()
-    if not app.voice.available:
-        print(app.status_report(), file=sys.stderr)
-        return 1
-    vm = VoiceManager(app.config, app.bus, app.health, lambda t: None, threading.Event(), vocabulary=app._vocabulary)
-    vm.engine, vm.available = app.voice.engine, True
-    ok, msg = vm.start_listening()
-    print(f"{msg} Engine: {vm.engine.name}. Speak; Ctrl+C to quit. (Nothing is executed.)")
-    try:
-        while vm.listening or app.bus.drain(0):
-            for ev in app.bus.drain():
-                d = ev.data
-                if ev.kind == "partial" and d["text"]:
-                    print(f"\r  ... {d['text']:<60}", end="", flush=True)
-                elif ev.kind == "heard":
-                    print(f"\r  {'USED   ' if d['accepted'] else 'IGNORED'} {d['text']!r} {d['note']}".ljust(80))
-                elif ev.kind == "voice_state" and d["state"] in ("loading", "error"):
-                    print(f"  [{d['state']}] {d.get('detail', '')}")
-            time.sleep(0.1)
-            if not vm.listening:
-                break
-    except KeyboardInterrupt:
-        pass
-    vm.stop_listening()
-    app.shutdown()
-    return 0
-
-
-def run_gui() -> int:
-    try:
-        import tkinter  # noqa: F401
-    except ImportError:
-        print("Tkinter is not available. On Debian/Ubuntu: sudo apt install python3-tk", file=sys.stderr)
-        return 1
-    from orion.ui.app import run
-
-    return run()
-
-
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="orion", description="Orion")
-    parser.add_argument("--version", action="version", version=f"Orion {__version__}")
-    sub = parser.add_subparsers(dest="command")
-    sub.add_parser("status", help="print component health and exit")
-    sub.add_parser("voice-check", help="check every voice requirement and say how to fix what is missing")
-    sub.add_parser("voice-listen", help="headless microphone test; prints what is heard, executes nothing")
-    bench = sub.add_parser("voice-bench", help="compare recognition engines on a 16 kHz mono WAV file")
-    bench.add_argument("wav")
-    bench.add_argument("--engine", action="append", choices=["vosk", "whisper"])
-    say = sub.add_parser("voice-say", help="speak text with the offline voice")
-    say.add_argument("text", nargs="+")
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog='orion', description='Create wordlists for authorized password audits.')
+    parser.add_argument('--version', action='version', version=f'Orion {__version__}')
+    sub = parser.add_subparsers(dest='command')
+    gen = sub.add_parser('wordlist', help='generate a John-compatible wordlist')
+    gen.add_argument('-s', '--seed', action='append', default=[], help='seed word or phrase; repeat as needed')
+    gen.add_argument('--seed-file', help='UTF-8 file with one seed per line')
+    gen.add_argument('-o', '--output', required=True, help='output file (replaces an existing file)')
+    gen.add_argument('--no-case', action='store_true', help='disable case variants')
+    gen.add_argument('--leet', action='store_true', help='include common character substitutions')
+    gen.add_argument('--suffix', action='append', default=[], help='append this suffix; repeat as needed')
+    gen.add_argument('--years', metavar='START:END', help='append each year in an inclusive range')
+    gen.add_argument('--max-words', type=int, default=100000)
+    sub.add_parser('voice-check', help='check offline voice dependencies')
+    sub.add_parser('status', help='print application status')
     args = parser.parse_args(argv)
-    if args.command == "status":
-        return run_status()
-    if args.command == "voice-check":
-        return run_voice_check()
-    if args.command == "voice-listen":
-        return run_voice_listen()
-    if args.command == "voice-bench":
-        return run_voice_bench(args.wav, args.engine)
-    if args.command == "voice-say":
-        return run_voice_say(" ".join(args.text))
-    return run_gui()
+    if args.command == 'wordlist':
+        try:
+            seeds = list(args.seed)
+            if args.seed_file:
+                with open(args.seed_file, encoding='utf-8-sig') as source:
+                    seeds.extend(source.read().splitlines())
+            years = None
+            if args.years:
+                parts = args.years.split(':')
+                if len(parts) != 2:
+                    raise ValueError('Years must be formatted START:END.')
+                years = (int(parts[0]), int(parts[1]))
+            options = WordlistOptions(not args.no_case, args.leet, tuple(args.suffix), years, args.max_words)
+            count = write_wordlist(args.output, seeds, options)
+            print(f'Wrote {count:,} candidates to {args.output}')
+            return 0
+        except (OSError, UnicodeError, ValueError) as exc:
+            print(f'Cannot generate wordlist: {exc}', file=sys.stderr)
+            return 1
+    if args.command in ('voice-check', 'status'):
+        from orion.voice import voice_status
+        print(('Orion wordlist generator ready.\n' if args.command == 'status' else '') + voice_status())
+        return 0
+    try:
+        from orion.ui import run
+        return run()
+    except (ImportError, RuntimeError) as exc:
+        print(f'Cannot open the desktop app: {exc}', file=sys.stderr)
+        return 1
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     sys.exit(main())
